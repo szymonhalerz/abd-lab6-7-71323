@@ -1,0 +1,97 @@
+name: Lab 6-7 Test i Release na Prod
+
+on:
+  push:
+    branches: [ main ]
+  release:
+    types: [ published ]
+
+jobs:
+  test:
+    name: Środowisko TEST (EXPLAIN ANALYZE)
+    runs-on: ubuntu-latest
+    environment: test
+    timeout-minutes: 5
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: student
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: 1. Pobranie plików z repozytorium
+        uses: actions/checkout@v4
+
+      - name: 2. Instalacja klienta PostgreSQL
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: 3. Załadowanie danych testowych (test_db)
+        env:
+          PGPASSWORD: password
+        run: psql -h localhost -U student -d test_db -v ON_ERROR_STOP=1 -f sql/01_dane.sql
+
+      - name: 4. Plan wykonania PRZED optymalizacją
+        env:
+          PGPASSWORD: password
+        run: psql -h localhost -U student -d test_db -v ON_ERROR_STOP=1 -f sql/02_zapytania_przed.sql
+
+      - name: 5. Indeksy i plan wykonania PO optymalizacji
+        env:
+          PGPASSWORD: password
+        run: psql -h localhost -U student -d test_db -v ON_ERROR_STOP=1 -f sql/03_optymalizacja.sql
+
+  prod:
+    name: Release na PROD (wdrożenie zmiany)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release'
+    environment: production
+    timeout-minutes: 5
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: prod_admin
+          POSTGRES_PASSWORD: prod_password
+          POSTGRES_DB: prod_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: 1. Pobranie plików z repozytorium (tag release)
+        uses: actions/checkout@v4
+
+      - name: 2. Instalacja klienta PostgreSQL
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: 3. Załadowanie danych początkowych (prod_db)
+        env:
+          PGPASSWORD: prod_password
+        run: psql -h localhost -U prod_admin -d prod_db -v ON_ERROR_STOP=1 -f sql/01_dane.sql
+
+      - name: 4. Wdrożenie zmian na PROD i zapis raportu
+        env:
+          PGPASSWORD: prod_password
+        run: |
+          psql -h localhost -U prod_admin -d prod_db -v ON_ERROR_STOP=1 -f sql/03_optymalizacja.sql | tee raport_prod_${{ github.event.release.tag_name }}.txt
+
+      - name: 5. Zapis raportu jako artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: raport-prod-${{ github.event.release.tag_name }}
+          path: raport_prod_${{ github.event.release.tag_name }}.txt
